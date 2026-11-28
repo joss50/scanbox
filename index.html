@@ -26,6 +26,7 @@
   <nav class="tabs">
     <button class="tab active" data-view="dashboard">Dashboard</button>
     <button class="tab" data-view="list">Belege</button>
+    <button class="tab" data-view="contacts">Kontakte</button>
   </nav>
 
   <div class="person-chips"></div>
@@ -40,6 +41,11 @@
       <div class="total-sum" id="totalSum">0,00 €</div>
       <div class="total-count" id="totalCount">0 Belege</div>
     </div>
+    <button class="tax-card hidden" id="taxCard">
+      <span class="tax-icon">§</span>
+      <span class="tax-text"><strong>Für die Steuer</strong><span id="taxCount">0 Belege</span></span>
+      <span class="tax-sum" id="taxSum">0,00 €</span>
+    </button>
     <div id="peopleSection" class="hidden">
       <h3>Nach Person / Firma</h3>
       <div id="peopleCards" class="cat-cards"></div>
@@ -57,12 +63,21 @@
     <div id="listInfo" class="list-info"></div>
     <ul id="receiptList" class="receipt-list"></ul>
   </section>
+
+  <!-- KONTAKTE (Visitenkarten, nur auf diesem iPhone) -->
+  <section id="view-contacts" class="view hidden">
+    <input type="search" id="contactSearch" placeholder="Suchen: Name, Firma, Ort, Notiz …">
+    <div id="contactInfo" class="list-info"></div>
+    <ul id="contactList" class="receipt-list"></ul>
+  </section>
 </div>
 
 <!-- Scan button -->
 <label class="fab" for="cameraInput" aria-label="Beleg scannen">＋</label>
 <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
 <input type="file" id="pageInput" accept="image/*" capture="environment" hidden>
+<input type="file" id="cardInput" accept="image/*" capture="environment" hidden>
+<input type="file" id="cardBackInput" accept="image/*" capture="environment" hidden>
 
 <!-- ZUSCHNEIDEN -->
 <div class="cropper hidden" id="cropper">
@@ -100,6 +115,7 @@
         <select id="fCategory"></select>
       </label>
     </div>
+    <label class="tax-toggle"><input type="checkbox" id="fTax"> <span><strong>§ Für die Steuer</strong> – Beleg für die Steuererklärung vormerken</span></label>
     <div class="field-row">
       <label class="field">Betrag (€)
         <input type="text" inputmode="decimal" id="fAmount" placeholder="0,00">
@@ -120,6 +136,52 @@
       <button class="small-btn hidden" id="ocrAgain">Text neu erkennen</button>
     </details>
     <button class="danger-btn hidden" id="editDelete">Beleg löschen</button>
+  </div>
+</div>
+
+<!-- VISITENKARTE -->
+<div class="sheet hidden" id="cardSheet">
+  <div class="sheet-inner">
+    <div class="sheet-head">
+      <button class="link-btn" id="cardCancel">Abbrechen</button>
+      <strong id="cardTitle">Neue Visitenkarte</strong>
+      <button class="link-btn strong" id="cardSave">Sichern</button>
+    </div>
+    <div class="pages" id="cardPages"></div>
+    <div class="page-actions">
+      <label class="small-btn" for="cardBackInput" id="cardBackBtn">+ Rückseite</label>
+      <button class="primary-btn" id="cardVcf">Zu Kontakten</button>
+    </div>
+    <div class="ocr-status hidden" id="cardStatus"></div>
+    <label class="field">Name<input type="text" id="cName" autocomplete="off"></label>
+    <div class="field-row">
+      <label class="field">Firma<input type="text" id="cCompany" autocomplete="off"></label>
+      <label class="field">Position<input type="text" id="cPosition" autocomplete="off"></label>
+    </div>
+    <div class="field-row">
+      <label class="field">Telefon<input type="tel" id="cPhone" autocomplete="off"></label>
+      <label class="field">Mobil<input type="tel" id="cMobile" autocomplete="off"></label>
+    </div>
+    <label class="field">E-Mail<input type="email" id="cEmail" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="field">Web<input type="text" id="cWeb" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="field">Straße<input type="text" id="cStreet" autocomplete="off"></label>
+    <div class="field-row zip-row">
+      <label class="field">PLZ<input type="text" inputmode="numeric" id="cZip" autocomplete="off"></label>
+      <label class="field">Ort<input type="text" id="cCity" autocomplete="off"></label>
+    </div>
+    <div class="field-row">
+      <label class="field">Kennengelernt am<input type="date" id="cMetAt"></label>
+      <span></span>
+    </div>
+    <label class="field">Notiz zum Kennenlernen
+      <textarea id="cNote" rows="3" placeholder="z. B. Messe München, interessiert an …"></textarea>
+    </label>
+    <details class="ocr-details">
+      <summary>Erkannter Text</summary>
+      <pre id="cardOcrText">–</pre>
+    </details>
+    <p class="hint">Visitenkarten bleiben nur auf diesem iPhone und werden nicht synchronisiert.</p>
+    <button class="danger-btn hidden" id="cardDelete">Visitenkarte löschen</button>
   </div>
 </div>
 
@@ -181,6 +243,7 @@
     <h3>Daten</h3>
     <div class="data-btns">
       <button class="small-btn" id="exportCsv">CSV-Export (Excel)</button>
+      <button class="small-btn" id="exportTaxCsv">CSV nur Steuer-Belege</button>
       <button class="small-btn" id="exportBackup">Backup sichern</button>
       <label class="small-btn" for="importBackup">Backup laden</label>
       <input type="file" id="importBackup" accept=".json,application/json" hidden>
@@ -193,6 +256,7 @@
 
 <script src="crop.js"></script>
 <script src="ocr.js"></script>
+<script src="card.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 </body>

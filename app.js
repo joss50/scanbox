@@ -3,7 +3,7 @@
    Alle Daten liegen lokal auf dem Gerät (IndexedDB). Sync siehe sync.js. */
 
 const DB_NAME = 'beleg-tracker';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const DEFAULT_CATEGORIES = [
   { id: 'tanken', name: 'Tanken & Auto', color: '#e8a33d' },
@@ -37,6 +37,9 @@ let peopleUpdatedAt = 0;
 let editing = null;
 let listCatFilter = 'all';
 let personFilter = 'all'; // gilt für Dashboard und Liste
+let contacts = [];     // Visitenkarten – nur lokal, kein Sync
+let cardEditing = null;
+let currentView = 'dashboard';
 
 /* ---------- IndexedDB ---------- */
 
@@ -47,6 +50,7 @@ function openDB() {
       const d = req.result;
       if (!d.objectStoreNames.contains('receipts')) d.createObjectStore('receipts', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta', { keyPath: 'key' });
+      if (!d.objectStoreNames.contains('contacts')) d.createObjectStore('contacts', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -70,6 +74,7 @@ const put = (store, val) => tx(store, 'readwrite', (s) => s.put(val));
 const del = (store, key) => tx(store, 'readwrite', (s) => s.delete(key));
 
 async function loadAll() {
+  contacts = await getAll('contacts');
   const all = await getAll('receipts');
   receipts = all.filter((r) => !r.deleted);
   tombstones = all.filter((r) => r.deleted);
@@ -151,13 +156,13 @@ function applyDocFilter(canvas) {
 }
 
 /* Foto -> Zuschneiden (Ecken prüfen) -> Entzerren -> Filter -> JPEG */
-async function capture(source) {
+async function capture(source, useFilter = $('docFilter').checked) {
   const canvas = await Crop.toWorkCanvas(source);
   const quad = await Crop.editor(canvas, Crop.detect(canvas));
   if (!quad) return null;
   const out = Crop.warp(canvas, quad);
   const raw = out.toDataURL('image/jpeg', 0.85); // für die Texterkennung (ungefiltert)
-  if ($('docFilter').checked) applyDocFilter(out);
+  if (useFilter) applyDocFilter(out);
   return { page: out.toDataURL('image/jpeg', 0.82), raw };
 }
 
@@ -230,6 +235,10 @@ function renderDashboard() {
   $('totalLabel').textContent = `Summe im Zeitraum${who}`;
   $('totalSum').textContent = eur.format(total);
   $('totalCount').textContent = plural(rs.length, 'Beleg', 'Belege');
+  const tax = rs.filter((r) => r.tax);
+  $('taxCard').classList.toggle('hidden', !receipts.length);
+  $('taxSum').textContent = eur.format(tax.reduce((s, r) => s + (r.amount || 0), 0));
+  $('taxCount').textContent = tax.length ? `${plural(tax.length, 'Beleg', 'Belege')} im Zeitraum vorgemerkt` : 'Noch nichts vorgemerkt – Haken „§ Für die Steuer“ im Beleg setzen';
 
   if (!receipts.length) {
     $('peopleSection').classList.add('hidden');
@@ -276,7 +285,7 @@ function renderDashboard() {
 
 function renderCatFilter() {
   const sel = $('catFilter');
-  sel.innerHTML = `<option value="all">Alle Kategorien</option>` +
+  sel.innerHTML = `<option value="all">Alle Kategorien</option><option value="__tax">§ Nur Steuer</option>` +
     categories.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('') +
     (receipts.some((r) => !categories.some((c) => c.id === r.category)) ? `<option value="__orphan">Ohne Kategorie</option>` : '');
   sel.value = [...sel.options].some((o) => o.value === listCatFilter) ? listCatFilter : 'all';
@@ -287,11 +296,12 @@ function renderList() {
   const q = $('searchInput').value.trim().toLowerCase();
   const qAmount = parseAmount(q);
   let rs = receipts.filter(matchesPerson);
-  if (listCatFilter === '__orphan') rs = rs.filter((r) => !categories.some((c) => c.id === r.category));
+  if (listCatFilter === '__tax') rs = rs.filter((r) => r.tax);
+  else if (listCatFilter === '__orphan') rs = rs.filter((r) => !categories.some((c) => c.id === r.category));
   else if (listCatFilter !== 'all') rs = rs.filter((r) => r.category === listCatFilter);
   if (q) {
     rs = rs.filter((r) => {
-      const hay = [r.vendor, r.note, catById(r.category).name, personById(r.owner).name, r.date, fmtDate(r.date), r.ocrText].join(' ').toLowerCase();
+      const hay = [r.vendor, r.note, catById(r.category).name, personById(r.owner).name, r.date, fmtDate(r.date), r.ocrText, r.tax ? 'steuer' : ''].join(' ').toLowerCase();
       return hay.includes(q) || (qAmount && /\d/.test(q) && Math.abs(r.amount - qAmount) < 0.005) || amountToInput(r.amount).includes(q);
     });
   }
@@ -315,6 +325,7 @@ function renderList() {
         <div class="r-sub">${fmtDate(r.date)}
           <span class="chip" style="color:${c.color};border-color:${c.color}55">${escapeHtml(c.name)}</span>
           <span class="chip" style="color:${p.color};border-color:${p.color}55">${escapeHtml(p.name)}</span>
+          ${r.tax ? '<span class="chip tax">§ Steuer</span>' : ''}
           ${r.pages.length > 1 ? `<span class="r-pages">${r.pages.length} Seiten</span>` : ''}
         </div>
       </div>
@@ -329,14 +340,211 @@ function renderAll() {
   renderPersonChips();
   renderDashboard();
   renderList();
+  renderContacts();
 }
 
 function switchView(view) {
+  currentView = view;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
-  $('view-dashboard').classList.toggle('hidden', view !== 'dashboard');
-  $('view-list').classList.toggle('hidden', view !== 'list');
+  ['dashboard', 'list', 'contacts'].forEach((v) => $(`view-${v}`).classList.toggle('hidden', view !== v));
+  document.querySelector('.person-chips').classList.toggle('hidden', view === 'contacts');
+  // Der ＋-Knopf scannt im Kontakte-Bereich eine Visitenkarte, sonst einen Beleg
+  const fab = document.querySelector('.fab');
+  fab.htmlFor = view === 'contacts' ? 'cardInput' : 'cameraInput';
+  fab.setAttribute('aria-label', view === 'contacts' ? 'Visitenkarte scannen' : 'Beleg scannen');
   renderAll();
   window.scrollTo(0, 0);
+}
+
+/* ---------- Kontakte (Visitenkarten) ---------- */
+
+const CARD_FIELDS = [
+  ['name', 'cName'], ['company', 'cCompany'], ['position', 'cPosition'], ['phone', 'cPhone'], ['mobile', 'cMobile'],
+  ['email', 'cEmail'], ['web', 'cWeb'], ['street', 'cStreet'], ['zip', 'cZip'], ['city', 'cCity'],
+];
+
+function renderContacts() {
+  const q = $('contactSearch').value.trim().toLowerCase();
+  let cs = contacts.slice();
+  if (q) cs = cs.filter((c) => [...CARD_FIELDS.map(([k]) => c[k]), c.note, c.ocrText, fmtDate(c.metAt)].join(' ').toLowerCase().includes(q));
+  cs.sort((a, b) => (a.name || a.company || '').localeCompare(b.name || b.company || '', 'de'));
+  $('contactInfo').textContent = plural(cs.length, 'Visitenkarte', 'Visitenkarten');
+  const ul = $('contactList');
+  if (!cs.length) {
+    ul.innerHTML = `<li class="empty">${contacts.length ? 'Keine Treffer.' : 'Noch keine Visitenkarten.<br>Tippe unten rechts auf <strong>＋</strong>, um eine Visitenkarte zu scannen.'}</li>`;
+    return;
+  }
+  ul.innerHTML = cs.map((c) => `<li class="receipt contact" data-id="${c.id}">
+      <img class="thumb" src="${c.pages[0] || ''}" alt="">
+      <div class="r-main">
+        <div class="r-vendor">${escapeHtml(c.name || c.company || 'Ohne Namen')}</div>
+        <div class="r-sub">${escapeHtml([c.position, c.name ? c.company : '', c.city].filter(Boolean).join(' · ') || '–')}</div>
+      </div>
+    </li>`).join('');
+  ul.querySelectorAll('.contact').forEach((li) => li.addEventListener('click', () => openCard(contacts.find((c) => c.id === li.dataset.id))));
+}
+
+function renderCardPages() {
+  const ed = cardEditing;
+  $('cardPages').innerHTML = ed.pages.map((src, i) => `
+    <div class="page"><img src="${src}" data-i="${i}" alt="${i ? 'Rückseite' : 'Vorderseite'}">
+      <button class="rm" data-i="${i}" aria-label="Seite entfernen">✕</button>
+      <button class="recrop" data-i="${i}" aria-label="Neu zuschneiden">✂︎</button></div>`).join('') ||
+    `<div class="empty">Kein Bild.</div>`;
+  $('cardBackBtn').classList.toggle('hidden', ed.pages.length >= 2);
+  $('cardPages').querySelectorAll('img').forEach((img) => img.addEventListener('click', () => openViewer(ed.pages, +img.dataset.i)));
+  $('cardPages').querySelectorAll('.rm').forEach((b) => b.addEventListener('click', () => { ed.pages.splice(+b.dataset.i, 1); renderCardPages(); }));
+  $('cardPages').querySelectorAll('.recrop').forEach((b) => b.addEventListener('click', async () => {
+    const i = +b.dataset.i;
+    const res = await capture(ed.pages[i], false).catch((e) => { toast(e.message); return null; });
+    if (res && cardEditing === ed) {
+      if (ed.ocr.has(ed.pages[i])) ed.ocr.set(res.page, ed.ocr.get(ed.pages[i]));
+      ed.pages[i] = res.page;
+      renderCardPages();
+    }
+  }));
+  $('cardOcrText').textContent = cardOcrTextOf(ed) || '–';
+}
+
+const cardOcrTextOf = (ed) => [ed.baseOcr, ...ed.pages.map((p) => ed.ocr.get(p))].filter(Boolean).join('\n\n');
+
+function setCardStatus(text, isError) {
+  const el = $('cardStatus');
+  el.textContent = text;
+  el.classList.toggle('hidden', !text);
+  el.classList.toggle('is-error', Boolean(isError));
+}
+
+function openCard(contact, firstPage) {
+  cardEditing = {
+    isNew: !contact,
+    id: contact?.id,
+    pages: contact ? contact.pages.slice() : (firstPage ? [firstPage] : []),
+    ocr: new Map(),
+    baseOcr: contact?.ocrText || '',
+    touched: new Set(),
+  };
+  $('cardTitle').textContent = contact ? 'Visitenkarte' : 'Neue Visitenkarte';
+  CARD_FIELDS.forEach(([k, id]) => { $(id).value = contact?.[k] || ''; });
+  $('cMetAt').value = contact ? (contact.metAt || '') : today();
+  $('cNote').value = contact?.note || '';
+  $('cardDelete').classList.toggle('hidden', !contact);
+  setCardStatus('');
+  renderCardPages();
+  $('cardSheet').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeCard() {
+  cardEditing = null;
+  $('cardSheet').classList.add('hidden');
+  document.body.style.overflow = '';
+}
+
+function readCardForm() {
+  const c = {};
+  CARD_FIELDS.forEach(([k, id]) => { c[k] = $(id).value.trim(); });
+  c.metAt = $('cMetAt').value;
+  c.note = $('cNote').value.trim();
+  return c;
+}
+
+async function runCardOcr(ed, page, source) {
+  setCardStatus('Texterkennung startet …');
+  try {
+    const text = await OCR.recognize(source, (m) => {
+      if (cardEditing !== ed) return;
+      if (m.status === 'recognizing text') setCardStatus(`Text wird erkannt … ${Math.round((m.progress || 0) * 100)} %`);
+      else if (/load|initializ/i.test(m.status)) setCardStatus('Texterkennung wird vorbereitet (nur beim ersten Mal etwas länger) …');
+    });
+    ed.ocr.set(page, text);
+    const info = Card.parse(cardOcrTextOf(ed));
+    const filled = [];
+    const target = cardEditing === ed ? null : contacts.find((c) => c.id === ed.savedId);
+    CARD_FIELDS.forEach(([k, id]) => {
+      if (!info[k] || ed.touched.has(k)) return;
+      if (target) { if (!target[k]) { target[k] = info[k]; filled.push(k); } }
+      else if (!$(id).value.trim()) { $(id).value = info[k]; filled.push(k); }
+    });
+    if (target) {
+      // Sheet wurde vor dem Ende der Erkennung gesichert
+      target.ocrText = cardOcrTextOf(ed);
+      target.updatedAt = Date.now();
+      await put('contacts', target);
+      renderContacts();
+    } else if (cardEditing === ed) {
+      $('cardOcrText').textContent = cardOcrTextOf(ed) || '–';
+      setCardStatus(text.trim()
+        ? (filled.length ? `${plural(filled.length, 'Feld', 'Felder')} ausgefüllt – bitte kurz prüfen.` : 'Text erkannt (für die Suche gespeichert).')
+        : 'Kein Text erkannt.');
+    }
+  } catch (e) {
+    if (cardEditing === ed) setCardStatus(e.message || 'Texterkennung fehlgeschlagen.', true);
+  }
+}
+
+async function handleCardPhoto(input, asNew) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const res = await capture(file, false); // Visitenkarten in Farbe lassen
+    if (!res) return;
+    if (asNew) openCard(null, res.page);
+    else if (cardEditing) { cardEditing.pages.push(res.page); renderCardPages(); }
+    if (cardEditing) runCardOcr(cardEditing, res.page, res.raw);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function saveCard() {
+  const ed = cardEditing;
+  const form = readCardForm();
+  if (!form.name && !form.company && !ed.pages.length) { toast('Bitte mindestens Name oder Firma eintragen'); return; }
+  const existing = contacts.find((c) => c.id === ed.id);
+  const c = {
+    ...form,
+    id: ed.id || uid(),
+    createdAt: existing?.createdAt || Date.now(),
+    updatedAt: Date.now(),
+    ocrText: cardOcrTextOf(ed),
+    pages: ed.pages.slice(),
+  };
+  await put('contacts', c);
+  contacts = contacts.filter((x) => x.id !== c.id).concat(c);
+  ed.savedId = c.id;
+  closeCard();
+  renderContacts();
+  toast(existing ? 'Visitenkarte aktualisiert' : 'Visitenkarte gespeichert');
+}
+
+async function deleteCard() {
+  if (!confirm('Diese Visitenkarte wirklich löschen? Das lässt sich nicht rückgängig machen.')) return;
+  const id = cardEditing.id;
+  await del('contacts', id);
+  contacts = contacts.filter((c) => c.id !== id);
+  closeCard();
+  renderContacts();
+  toast('Visitenkarte gelöscht');
+}
+
+/* vCard über das Teilen-Menü an „Kontakte“ geben (Fallback: Datei öffnen) */
+async function shareVcf() {
+  const c = readCardForm();
+  if (!c.name && !c.company) { toast('Bitte zuerst Name oder Firma eintragen'); return; }
+  const vcf = Card.toVCard(c);
+  const fileName = `${(c.name || c.company).replace(/[^\wäöüÄÖÜß -]/g, '').trim() || 'kontakt'}.vcf`;
+  const file = new File([vcf], fileName, { type: 'text/vcard' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file] });
+      return;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+  }
+  download(fileName, new Blob([vcf], { type: 'text/vcard' }));
 }
 
 /* ---------- Erfassen / Bearbeiten ---------- */
@@ -404,6 +612,7 @@ function openEdit(receipt, firstPage) {
   $('fDate').value = receipt?.date || today();
   $('fVendor').value = receipt?.vendor || '';
   $('fNote').value = receipt?.note || '';
+  $('fTax').checked = Boolean(receipt?.tax);
   $('editDelete').classList.toggle('hidden', isNew);
   $('ocrAgain').classList.toggle('hidden', isNew);
   setOcrStatus('');
@@ -484,6 +693,7 @@ async function saveEdit() {
     date: $('fDate').value || today(),
     vendor: $('fVendor').value.trim(),
     note: $('fNote').value.trim(),
+    tax: $('fTax').checked,
     ocrText: currentOcrTextOf(ed),
     pages: ed.pages.slice(),
     pageIds: await Promise.all(ed.pages.map(Sync.pageHash)),
@@ -586,7 +796,7 @@ function renderSettings() {
     countFor: (id) => receipts.filter((r) => r.owner === id).length,
   });
   const pages = receipts.reduce((s, r) => s + r.pages.length, 0);
-  const info = `${plural(receipts.length, 'Beleg', 'Belege')} mit ${plural(pages, 'Bild', 'Bildern')} lokal auf diesem Gerät.`;
+  const info = `${plural(receipts.length, 'Beleg', 'Belege')} mit ${plural(pages, 'Bild', 'Bildern')} und ${plural(contacts.length, 'Visitenkarte', 'Visitenkarten')} lokal auf diesem Gerät.`;
   $('storageInfo').textContent = info;
   if (navigator.storage?.estimate) {
     navigator.storage.estimate().then((e) => {
@@ -616,17 +826,19 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-function exportCsv() {
-  const rows = [['Datum', 'Person/Firma', 'Kategorie', 'Händler/Titel', 'Betrag', 'Notiz', 'Seiten']];
-  receipts.slice().sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach((r) => {
-    rows.push([fmtDate(r.date), personById(r.owner).name, catById(r.category).name, r.vendor, amountToInput(r.amount) || '0,00', r.note, r.pages.length]);
+function exportCsv(onlyTax) {
+  const rows = [['Datum', 'Person/Firma', 'Kategorie', 'Händler/Titel', 'Betrag', 'Steuer', 'Notiz', 'Seiten']];
+  const list = receipts.filter((r) => !onlyTax || r.tax);
+  if (onlyTax && !list.length) { toast('Noch keine Belege für die Steuer vorgemerkt'); return; }
+  list.sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach((r) => {
+    rows.push([fmtDate(r.date), personById(r.owner).name, catById(r.category).name, r.vendor, amountToInput(r.amount) || '0,00', r.tax ? 'ja' : '', r.note, r.pages.length]);
   });
   const csv = '﻿' + rows.map((row) => row.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
-  download(`belege-${today()}.csv`, csv, 'text/csv;charset=utf-8');
+  download(`${onlyTax ? 'steuer-belege' : 'belege'}-${today()}.csv`, csv, 'text/csv;charset=utf-8');
 }
 
 function exportBackup() {
-  const data = JSON.stringify({ app: 'beleg-tracker', version: 2, exportedAt: new Date().toISOString(), categories, people, receipts });
+  const data = JSON.stringify({ app: 'beleg-tracker', version: 3, exportedAt: new Date().toISOString(), categories, people, receipts, contacts });
   download(`belege-backup-${today()}.json`, data, 'application/json');
 }
 
@@ -637,8 +849,10 @@ async function importBackup(input) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'beleg-tracker' || !Array.isArray(data.receipts)) throw new Error();
-    if (!confirm(`Backup mit ${data.receipts.length} Belegen laden? Vorhandene Belege mit gleicher ID werden überschrieben, alle anderen bleiben.`)) return;
+    const cs = Array.isArray(data.contacts) ? data.contacts : [];
+    if (!confirm(`Backup mit ${plural(data.receipts.length, 'Beleg', 'Belegen')}${cs.length ? ` und ${plural(cs.length, 'Visitenkarte', 'Visitenkarten')}` : ''} laden? Vorhandene Einträge mit gleicher ID werden überschrieben, alle anderen bleiben.`)) return;
     for (const r of data.receipts) await put('receipts', r);
+    for (const c of cs) await put('contacts', c);
     let catChanged = false, pplChanged = false;
     (data.categories || []).forEach((c) => { if (!categories.some((x) => x.id === c.id)) { categories.push(c); catChanged = true; } });
     (data.people || []).forEach((p) => { if (!people.some((x) => x.id === p.id)) { people.push(p); pplChanged = true; } });
@@ -666,6 +880,14 @@ async function init() {
   }));
   $('periodSelect').addEventListener('change', renderDashboard);
   $('searchInput').addEventListener('input', renderList);
+  $('contactSearch').addEventListener('input', renderContacts);
+  $('cardInput').addEventListener('change', (e) => handleCardPhoto(e.target, true));
+  $('cardBackInput').addEventListener('change', (e) => handleCardPhoto(e.target, false));
+  CARD_FIELDS.forEach(([k, id]) => $(id).addEventListener('input', () => cardEditing && cardEditing.touched.add(k)));
+  $('cardCancel').addEventListener('click', closeCard);
+  $('cardSave').addEventListener('click', saveCard);
+  $('cardDelete').addEventListener('click', deleteCard);
+  $('cardVcf').addEventListener('click', shareVcf);
   $('catFilter').addEventListener('change', (e) => { listCatFilter = e.target.value; renderList(); });
 
   $('cameraInput').addEventListener('change', (e) => handlePhoto(e.target, true));
@@ -704,7 +926,9 @@ async function init() {
     savePeople(); renderSettings(); renderAll();
     toast(`„${name}“ hinzugefügt`);
   });
-  $('exportCsv').addEventListener('click', exportCsv);
+  $('exportCsv').addEventListener('click', () => exportCsv(false));
+  $('exportTaxCsv').addEventListener('click', () => exportCsv(true));
+  $('taxCard').addEventListener('click', () => { listCatFilter = '__tax'; switchView('list'); });
   $('exportBackup').addEventListener('click', exportBackup);
   $('importBackup').addEventListener('change', (e) => importBackup(e.target));
 

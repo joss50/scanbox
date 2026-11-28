@@ -49,7 +49,7 @@ h3 { margin: 22px 0 8px; font-size: 0.95rem; color: var(--text-muted); text-tran
 
 .hidden { display: none !important; }
 
-input[type=text], input[type=search], input[type=date], select, textarea {
+input[type=text], input[type=search], input[type=date], input[type=tel], input[type=email], select, textarea {
   width: 100%;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -279,3 +279,30 @@ body:has(.sheet:not(.hidden)) .fab, body:has(.cropper:not(.hidden)) .fab, body:h
 #peopleCards .cat-sum, #peopleCards .cat-meta, #peopleCards .cat-bar { grid-column: 1 / 3; }
 #peopleCards .cat-sum { font-size: 1.1rem; }
 #peopleCards .cat-share { display: none; }
+
+
+/* ---- Steuer ---- */
+.tax-card {
+  width: 100%; display: grid; grid-template-columns: 36px 1fr auto; gap: 12px; align-items: center;
+  padding: 12px 14px; margin: -4px 0 16px; border: 1px solid var(--accent); border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card-2)); cursor: pointer; text-align: left;
+}
+.tax-icon { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #1a1408; font-weight: 800; font-size: 1.2rem; display: flex; align-items: center; justify-content: center; }
+.tax-text { display: flex; flex-direction: column; font-size: .82rem; color: var(--text-muted); }
+.tax-text strong { color: var(--text); font-size: .95rem; }
+.tax-sum { font-weight: 700; font-variant-numeric: tabular-nums; }
+.tax-toggle {
+  display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg); font-size: .85rem; color: var(--text-muted); cursor: pointer;
+}
+.tax-toggle input { width: 22px; height: 22px; accent-color: var(--accent); flex: 0 0 auto; }
+.tax-toggle strong { color: var(--text); }
+.tax-toggle:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
+.chip.tax { color: #1a1408; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+
+/* ---- Kontakte ---- */
+#contactSearch { margin-bottom: 8px; }
+.zip-row { grid-template-columns: 1fr 2fr; }
+.contact .thumb { object-fit: cover; width: 72px; height: 44px; }
+.contact { grid-template-columns: 72px 1fr; }
+.page-actions .primary-btn { padding: 8px 14px; }
