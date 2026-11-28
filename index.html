@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scanbox">
+<meta name="theme-color" content="#0c0b09">
+<title>Scanbox</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div>
+      <h1>Scanbox</h1>
+      <button class="sync-pill" id="syncPill" data-state="off">Sync aus</button>
+    </div>
+    <button class="icon-btn" id="settingsBtn" aria-label="Einstellungen">⚙︎</button>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-view="dashboard">Dashboard</button>
+    <button class="tab" data-view="list">Belege</button>
+  </nav>
+
+  <div class="person-chips"></div>
+
+  <!-- DASHBOARD -->
+  <section id="view-dashboard" class="view">
+    <div class="period">
+      <select id="periodSelect"></select>
+    </div>
+    <div class="total-card">
+      <div class="total-label" id="totalLabel">Summe im Zeitraum</div>
+      <div class="total-sum" id="totalSum">0,00 €</div>
+      <div class="total-count" id="totalCount">0 Belege</div>
+    </div>
+    <div id="peopleSection" class="hidden">
+      <h3>Nach Person / Firma</h3>
+      <div id="peopleCards" class="cat-cards"></div>
+    </div>
+    <h3 id="catHeading">Nach Kategorie</h3>
+    <div id="catCards" class="cat-cards"></div>
+  </section>
+
+  <!-- LIST -->
+  <section id="view-list" class="view hidden">
+    <div class="search-row">
+      <input type="search" id="searchInput" placeholder="Suchen: Händler, Text auf dem Beleg, Betrag …">
+      <select id="catFilter"></select>
+    </div>
+    <div id="listInfo" class="list-info"></div>
+    <ul id="receiptList" class="receipt-list"></ul>
+  </section>
+</div>
+
+<!-- Scan button -->
+<label class="fab" for="cameraInput" aria-label="Beleg scannen">＋</label>
+<input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+<input type="file" id="pageInput" accept="image/*" capture="environment" hidden>
+
+<!-- ZUSCHNEIDEN -->
+<div class="cropper hidden" id="cropper">
+  <div class="crop-head">
+    <button class="link-btn" id="cropCancel">Abbrechen</button>
+    <span id="cropHint"></span>
+  </div>
+  <div class="crop-wrap"><div class="crop-stage" id="cropStage"></div></div>
+  <div class="crop-actions">
+    <button class="small-btn" id="cropFull">Ganzes Bild</button>
+    <button class="small-btn" id="cropAuto">Automatisch</button>
+    <button class="primary-btn" id="cropOk">Übernehmen</button>
+  </div>
+</div>
+
+<!-- EDIT DIALOG -->
+<div class="sheet hidden" id="editSheet">
+  <div class="sheet-inner">
+    <div class="sheet-head">
+      <button class="link-btn" id="editCancel">Abbrechen</button>
+      <strong id="editTitle">Neuer Beleg</strong>
+      <button class="link-btn strong" id="editSave">Sichern</button>
+    </div>
+    <div class="pages" id="editPages"></div>
+    <div class="page-actions">
+      <label class="small-btn" for="pageInput">+ Seite</label>
+      <label class="toggle"><input type="checkbox" id="docFilter" checked> Dokument-Filter</label>
+    </div>
+    <div class="ocr-status hidden" id="ocrStatus"></div>
+    <div class="field-row">
+      <label class="field">Person / Firma
+        <select id="fOwner"></select>
+      </label>
+      <label class="field">Kategorie
+        <select id="fCategory"></select>
+      </label>
+    </div>
+    <div class="field-row">
+      <label class="field">Betrag (€)
+        <input type="text" inputmode="decimal" id="fAmount" placeholder="0,00">
+      </label>
+      <label class="field">Datum
+        <input type="date" id="fDate">
+      </label>
+    </div>
+    <label class="field">Händler / Titel
+      <input type="text" id="fVendor" placeholder="z. B. Aral, Edeka, Hotel …">
+    </label>
+    <label class="field">Notiz
+      <textarea id="fNote" rows="2" placeholder="optional"></textarea>
+    </label>
+    <details class="ocr-details">
+      <summary>Erkannter Text</summary>
+      <pre id="ocrText">–</pre>
+      <button class="small-btn hidden" id="ocrAgain">Text neu erkennen</button>
+    </details>
+    <button class="danger-btn hidden" id="editDelete">Beleg löschen</button>
+  </div>
+</div>
+
+<!-- DETAIL / IMAGE VIEWER -->
+<div class="viewer hidden" id="viewer">
+  <div class="viewer-head">
+    <button class="link-btn" id="viewerClose">Schließen</button>
+    <span id="viewerInfo"></span>
+    <button class="link-btn" id="viewerShare">Teilen</button>
+  </div>
+  <div class="viewer-body" id="viewerBody"></div>
+</div>
+
+<!-- SETTINGS -->
+<div class="sheet hidden" id="settingsSheet">
+  <div class="sheet-inner">
+    <div class="sheet-head">
+      <span></span>
+      <strong>Einstellungen</strong>
+      <button class="link-btn strong" id="settingsClose">Fertig</button>
+    </div>
+
+    <h3>Personen &amp; Firmen</h3>
+    <ul id="personEditList" class="cat-edit-list"></ul>
+    <div class="add-cat">
+      <input type="text" id="newPersonName" placeholder="z. B. Terra Nova">
+      <input type="color" id="newPersonColor" value="#6fd0c0">
+      <button class="small-btn" id="addPersonBtn">Hinzufügen</button>
+    </div>
+
+    <h3>Kategorien</h3>
+    <ul id="catEditList" class="cat-edit-list"></ul>
+    <div class="add-cat">
+      <input type="text" id="newCatName" placeholder="Neue Kategorie">
+      <input type="color" id="newCatColor" value="#d4af37">
+      <button class="small-btn" id="addCatBtn">Hinzufügen</button>
+    </div>
+
+    <h3 id="syncSection">Sync zwischen iPhones</h3>
+    <p class="hint" id="syncStatus"></p>
+    <div id="syncSetup">
+      <p class="hint">Alle Belege bleiben auf jedem iPhone gespeichert. Zum Abgleich werden sie <strong>auf dem iPhone verschlüsselt</strong> und in einem privaten GitHub-Repository abgelegt. GitHub sieht nur unlesbare Daten.</p>
+      <label class="field">Zugangscode (benutzername/repo:Token)
+        <input type="text" id="syncCode" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="joss50/beleg-data:github_pat_…">
+      </label>
+      <label class="field">Sync-Passwort (auf allen iPhones gleich)
+        <input type="password" id="syncPassword" autocomplete="new-password" placeholder="mind. 8 Zeichen">
+      </label>
+      <p class="hint">Das Passwort wird nirgends hochgeladen. Wenn es vergessen wird, lassen sich die Sync-Daten nicht mehr lesen. Die Belege auf den iPhones bleiben aber erhalten.</p>
+      <button class="primary-btn" id="syncConnect">Verbinden</button>
+    </div>
+    <div id="syncConnected" class="data-btns hidden">
+      <button class="small-btn" id="syncNow">Jetzt abgleichen</button>
+      <button class="small-btn" id="syncCopy">Zugangscode kopieren</button>
+      <button class="small-btn" id="syncDisconnect">Trennen</button>
+    </div>
+    <p class="hint hidden" id="syncMessage"></p>
+
+    <h3>Daten</h3>
+    <div class="data-btns">
+      <button class="small-btn" id="exportCsv">CSV-Export (Excel)</button>
+      <button class="small-btn" id="exportBackup">Backup sichern</button>
+      <label class="small-btn" for="importBackup">Backup laden</label>
+      <input type="file" id="importBackup" accept=".json,application/json" hidden>
+    </div>
+    <p class="hint" id="storageInfo"></p>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="crop.js"></script>
+<script src="ocr.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
