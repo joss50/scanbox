@@ -26,6 +26,7 @@
   <nav class="tabs">
     <button class="tab active" data-view="dashboard">Dashboard</button>
     <button class="tab" data-view="list">Belege</button>
+    <button class="tab" data-view="docs">Dokumente</button>
     <button class="tab" data-view="contacts">Kontakte</button>
   </nav>
 
@@ -64,6 +65,16 @@
     <ul id="receiptList" class="receipt-list"></ul>
   </section>
 
+  <!-- DOKUMENTE (ohne Betrag) -->
+  <section id="view-docs" class="view hidden">
+    <div class="search-row">
+      <input type="search" id="docSearch" placeholder="Suchen: Titel, Text im Dokument …">
+      <select id="docCatFilter"></select>
+    </div>
+    <div id="docInfo" class="list-info"></div>
+    <ul id="docList" class="receipt-list"></ul>
+  </section>
+
   <!-- KONTAKTE (Visitenkarten, nur auf diesem iPhone) -->
   <section id="view-contacts" class="view hidden">
     <input type="search" id="contactSearch" placeholder="Suchen: Name, Firma, Ort, Notiz …">
@@ -72,8 +83,12 @@
   </section>
 </div>
 
-<!-- Scan button -->
+<!-- Scan button + Import -->
+<label class="import-btn" for="importInput">📄 PDF importieren</label>
+<input type="file" id="importInput" multiple hidden
+  accept="application/pdf,.pdf,image/*,.heic,.heif,.doc,.docx,.xls,.xlsx,.odt,.ods,.csv,.rtf,.txt,.pages,.numbers">
 <label class="fab" for="cameraInput" aria-label="Beleg scannen">＋</label>
+<div class="drop-overlay hidden" id="dropOverlay"><div>📄 Datei hier ablegen<small>PDF, Bild, Word oder Excel</small></div></div>
 <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
 <input type="file" id="pageInput" accept="image/*" capture="environment" hidden>
 <input type="file" id="cardInput" accept="image/*" capture="environment" hidden>
@@ -101,6 +116,11 @@
       <strong id="editTitle">Neuer Beleg</strong>
       <button class="link-btn strong" id="editSave">Sichern</button>
     </div>
+    <div class="kind-switch" role="radiogroup">
+      <label><input type="radio" name="fKind" value="receipt" checked><span>Beleg</span></label>
+      <label><input type="radio" name="fKind" value="doc"><span>Dokument (ohne Betrag)</span></label>
+    </div>
+    <ul class="file-list hidden" id="editFiles"></ul>
     <div class="pages" id="editPages"></div>
     <div class="page-actions">
       <label class="small-btn" for="pageInput">+ Seite</label>
@@ -117,7 +137,7 @@
     </div>
     <label class="tax-toggle"><input type="checkbox" id="fTax"> <span><strong>§ Für die Steuer</strong> – Beleg für die Steuererklärung vormerken</span></label>
     <div class="field-row">
-      <label class="field">Betrag (€)
+      <label class="field" id="amountField">Betrag (€)
         <input type="text" inputmode="decimal" id="fAmount" placeholder="0,00">
       </label>
       <label class="field">Datum
@@ -257,6 +277,7 @@
 <script src="crop.js"></script>
 <script src="ocr.js"></script>
 <script src="card.js"></script>
+<script src="importer.js"></script>
 <script src="sync.js"></script>
 <script src="app.js"></script>
 </body>

@@ -108,6 +108,8 @@ const OCR = (() => {
     ['OBI', 'haus'], ['Bauhaus', 'haus'], ['Hornbach', 'haus'], ['Toom', 'haus'], ['Hagebau', 'haus'], ['IKEA', 'haus'],
     ['Staples', 'buero'], ['McPaper', 'buero'], ['Media Markt', 'buero'], ['MediaMarkt', 'buero'], ['Saturn', 'buero'], ['Amazon', 'buero'],
     ['Versicherung', 'versicherung'], ['Allianz', 'versicherung'], ['HUK', 'versicherung'], ['ERGO', 'versicherung'],
+    ['Telekom', 'versicherung'], ['Vodafone', 'versicherung'], ['O2', 'versicherung'], ['1&1', 'versicherung'],
+    ['Stadtwerke', 'haus'], ['E.ON', 'haus'], ['EnBW', 'haus'], ['Vattenfall', 'haus'],
   ];
   const CAT_WORDS = [
     [/(diesel|super\s?e?10|super\s?95|benzin|zapfs|liter|tankstelle|waschstra|autowäsche|parkhaus|parken)/i, 'tanken'],
@@ -119,7 +121,7 @@ const OCR = (() => {
     [/(police|beitrag|versicherungsschein)/i, 'versicherung'],
     [/(lebensmittel|obst|gemüse|milch|brot|backwaren|leergut)/i, 'lebensmittel'],
   ];
-  const NOT_VENDOR = /(www\.|http|tel\.?|fax|str\.|straße|strasse|platz\s|\b\d{5}\b|kasse|bon[- ]?nr|beleg|quittung|rechnung|ust-?id|steuer|filiale|willkommen|danke|datum|uhrzeit|^\W+$)/i;
+  const NOT_VENDOR = /(www\.|http|\btel\b\.?|\bfax\b|str\.|straße|strasse|platz\s|\b\d{5}\b|kasse|bon[- ]?nr|beleg|quittung|rechnung|ust-?id|steuer|filiale|willkommen|danke|datum|uhrzeit|^\W+$)/i;
 
   const titleCase = (t) => (t === t.toUpperCase() ? t.toLowerCase().replace(/(^|[\s-])\S/g, (c) => c.toUpperCase()) : t);
 

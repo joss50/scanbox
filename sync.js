@@ -4,7 +4,7 @@
 
    Im Repo:
      belege.json          – Hülle mit Salt + verschlüsseltem Index (Belegdaten ohne Bilder, Kategorien)
-     bilder/<hash>.enc    – je Bildseite eine verschlüsselte Datei (Name = Hash des Bildes)
+     bilder/<hash>.enc    – je Bildseite bzw. Originaldatei (PDF, Word …) eine verschlüsselte Datei (Name = Hash)
 */
 
 const Sync = (() => {
@@ -36,7 +36,7 @@ const Sync = (() => {
   const enc = new TextEncoder(), dec = new TextDecoder();
 
   function dataUrlToBytes(url) { return b64ToBytes(url.slice(url.indexOf(',') + 1)); }
-  const bytesToDataUrl = (bytes) => 'data:image/jpeg;base64,' + bytesToB64(bytes);
+  const bytesToDataUrl = (bytes, type = 'image/jpeg') => `data:${type || 'application/octet-stream'};base64,` + bytesToB64(bytes);
 
   /* ---------- Krypto ---------- */
 
@@ -136,10 +136,10 @@ const Sync = (() => {
     return map;
   }
 
-  async function downloadImage(cfg, id) {
+  async function downloadImage(cfg, id, type) {
     const res = await gh(cfg, `/contents/bilder/${id}.enc`, { accept: 'application/vnd.github.raw' });
     if (!res.ok) throw httpError(res);
-    return bytesToDataUrl(await decrypt(new Uint8Array(await res.arrayBuffer())));
+    return bytesToDataUrl(await decrypt(new Uint8Array(await res.arrayBuffer())), type);
   }
 
   async function deleteImage(cfg, id, sha) {
@@ -158,16 +158,24 @@ const Sync = (() => {
 
   /* ---------- Abgleich ---------- */
 
-  const stripPages = ({ pages, ...rest }) => rest;
-    function canonicalIndex(ix) {
+  // Bilder und Dateiinhalte gehen getrennt hoch; im Index stehen nur Metadaten + Hash
+  const stripPages = ({ pages, files, ...rest }) => (files ? { ...rest, files: files.map(({ data, ...f }) => f) } : rest);
+  // alle Blobs eines Belegs: [id, dataUrl]
+  const blobsOf = (r) => [
+    ...(r.pageIds || []).map((id, i) => [id, r.pages[i]]),
+    ...(r.files || []).filter((f) => f.id && f.data).map((f) => [f.id, f.data]),
+  ];
+  function canonicalIndex(ix) {
     const rs = ix.receipts.map((r) => JSON.stringify(Object.keys(r).sort().reduce((a, k) => (a[k] = r[k], a), {}))).sort();
     return JSON.stringify([rs, ix.categories, ix.categoriesUpdatedAt, ix.people || null, ix.peopleUpdatedAt || 0]);
   }
 
   async function ensurePageIds() {
     for (const r of receipts) {
-      if (r.pageIds && r.pageIds.length === r.pages.length) continue;
+      const filesOk = (r.files || []).every((f) => f.id || !f.data);
+      if (r.pageIds && r.pageIds.length === r.pages.length && filesOk) continue;
       r.pageIds = await Promise.all(r.pages.map(pageHash));
+      for (const f of r.files || []) if (!f.id && f.data) f.id = await pageHash(f.data);
       await put('receipts', r);
     }
   }
@@ -201,7 +209,7 @@ const Sync = (() => {
 
     // 2) Gewinner aus der Ferne lokal übernehmen (Bilder ggf. laden)
     const pageById = new Map();
-    receipts.forEach((r) => (r.pageIds || []).forEach((id, i) => pageById.set(id, r.pages[i])));
+    receipts.forEach((r) => blobsOf(r).forEach(([id, data]) => pageById.set(id, data)));
     const incoming = [...merged.values()].filter((m) => {
       const l = local.get(m.id);
       return !l || JSON.stringify(stripPages(l)) !== JSON.stringify(m);
@@ -221,7 +229,18 @@ const Sync = (() => {
           }
           pages.push(pageById.get(id));
         }
-        await put('receipts', { ...m, pages });
+        const rec = { ...m, pages };
+        if (m.files) {
+          rec.files = [];
+          for (const f of m.files) {
+            if (f.id && !pageById.has(f.id)) {
+              setProgress(`Lade Dateien ${++n} …`);
+              pageById.set(f.id, await downloadImage(config, f.id, f.type));
+            }
+            rec.files.push({ ...f, data: pageById.get(f.id) });
+          }
+        }
+        await put('receipts', rec);
       }
       changed = true;
     }
@@ -251,12 +270,12 @@ const Sync = (() => {
 
     const tree = await listImages(config);
     const live = new Set();
-    receipts.forEach((r) => (r.pageIds || []).forEach((id) => live.add(id)));
+    receipts.forEach((r) => blobsOf(r).forEach(([id]) => live.add(id)));
     const toUpload = [];
-    receipts.forEach((r) => (r.pageIds || []).forEach((id, i) => { if (!tree.has(id)) { toUpload.push([id, r.pages[i]]); tree.set(id, null); } }));
+    receipts.forEach((r) => blobsOf(r).forEach(([id, data]) => { if (!tree.has(id)) { toUpload.push([id, data]); tree.set(id, null); } }));
     let u = 0;
     for (const [id, page] of toUpload) {
-      setProgress(`Sichere Bilder ${++u}/${toUpload.length} …`);
+      setProgress(`Sichere Dateien ${++u}/${toUpload.length} …`);
       await putFile(config, `bilder/${id}.enc`, await encrypt(dataUrlToBytes(page)), null, 'Bild');
     }
 

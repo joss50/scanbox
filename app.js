@@ -40,6 +40,9 @@ let personFilter = 'all'; // gilt für Dashboard und Liste
 let contacts = [];     // Visitenkarten – nur lokal, kein Sync
 let cardEditing = null;
 let currentView = 'dashboard';
+let docCatFilter = 'all';
+const importQueue = [];
+const isDoc = (r) => r.kind === 'doc';
 
 /* ---------- IndexedDB ---------- */
 
@@ -228,7 +231,8 @@ function statCard({ id, name, color, count, sum, total, max, kind }) {
 
 function renderDashboard() {
   const period = $('periodSelect').value;
-  const inP = receipts.filter((r) => inPeriod(r, period));
+  const bills = receipts.filter((r) => !isDoc(r));
+  const inP = bills.filter((r) => inPeriod(r, period));
   const rs = inP.filter(matchesPerson);
   const total = rs.reduce((s, r) => s + (r.amount || 0), 0);
   const who = personFilter === 'all' ? '' : ` · ${personFilter === '__none' ? 'Ohne Zuordnung' : personById(personFilter).name}`;
@@ -236,11 +240,11 @@ function renderDashboard() {
   $('totalSum').textContent = eur.format(total);
   $('totalCount').textContent = plural(rs.length, 'Beleg', 'Belege');
   const tax = rs.filter((r) => r.tax);
-  $('taxCard').classList.toggle('hidden', !receipts.length);
+  $('taxCard').classList.toggle('hidden', !bills.length);
   $('taxSum').textContent = eur.format(tax.reduce((s, r) => s + (r.amount || 0), 0));
   $('taxCount').textContent = tax.length ? `${plural(tax.length, 'Beleg', 'Belege')} im Zeitraum vorgemerkt` : 'Noch nichts vorgemerkt – Haken „§ Für die Steuer“ im Beleg setzen';
 
-  if (!receipts.length) {
+  if (!bills.length) {
     $('peopleSection').classList.add('hidden');
     $('catHeading').classList.add('hidden');
     $('catCards').innerHTML = `<div class="empty">Noch keine Belege.<br>Tippe unten rechts auf <strong>＋</strong>, um den ersten Beleg mit der Kamera zu scannen.</div>`;
@@ -295,13 +299,13 @@ function renderList() {
   renderCatFilter();
   const q = $('searchInput').value.trim().toLowerCase();
   const qAmount = parseAmount(q);
-  let rs = receipts.filter(matchesPerson);
+  let rs = receipts.filter((r) => !isDoc(r) && matchesPerson(r));
   if (listCatFilter === '__tax') rs = rs.filter((r) => r.tax);
   else if (listCatFilter === '__orphan') rs = rs.filter((r) => !categories.some((c) => c.id === r.category));
   else if (listCatFilter !== 'all') rs = rs.filter((r) => r.category === listCatFilter);
   if (q) {
     rs = rs.filter((r) => {
-      const hay = [r.vendor, r.note, catById(r.category).name, personById(r.owner).name, r.date, fmtDate(r.date), r.ocrText, r.tax ? 'steuer' : ''].join(' ').toLowerCase();
+      const hay = [r.vendor, r.note, catById(r.category).name, personById(r.owner).name, r.date, fmtDate(r.date), r.ocrText, r.tax ? 'steuer' : '', (r.files || []).map((f) => f.name).join(' ')].join(' ').toLowerCase();
       return hay.includes(q) || (qAmount && /\d/.test(q) && Math.abs(r.amount - qAmount) < 0.005) || amountToInput(r.amount).includes(q);
     });
   }
@@ -315,23 +319,47 @@ function renderList() {
     ul.innerHTML = `<li class="empty">${receipts.length ? 'Keine Treffer.' : 'Noch keine Belege erfasst.'}</li>`;
     return;
   }
-  ul.innerHTML = rs.map((r) => {
-    const c = catById(r.category);
-    const p = personById(r.owner);
-    return `<li class="receipt" data-id="${r.id}">
-      <img class="thumb" src="${r.pages[0] || ''}" alt="">
+  ul.innerHTML = rs.map(receiptRow).join('');
+  ul.querySelectorAll('.receipt').forEach((li) => li.addEventListener('click', () => openEdit(receipts.find((r) => r.id === li.dataset.id))));
+}
+
+function receiptRow(r) {
+  const c = catById(r.category);
+  const p = personById(r.owner);
+  const f = (r.files || [])[0];
+  const thumb = r.pages[0] ? `<img class="thumb" src="${r.pages[0]}" alt="">` : `<div class="thumb file-thumb">${f ? Importer.badge(f) : ''}</div>`;
+  return `<li class="receipt" data-id="${r.id}">
+      ${thumb}
       <div class="r-main">
         <div class="r-vendor">${escapeHtml(r.vendor || 'Ohne Titel')}</div>
         <div class="r-sub">${fmtDate(r.date)}
           <span class="chip" style="color:${c.color};border-color:${c.color}55">${escapeHtml(c.name)}</span>
           <span class="chip" style="color:${p.color};border-color:${p.color}55">${escapeHtml(p.name)}</span>
           ${r.tax ? '<span class="chip tax">§ Steuer</span>' : ''}
+          ${f && r.pages[0] ? `<span class="r-pages">${Importer.badge(f)}</span>` : ''}
           ${r.pages.length > 1 ? `<span class="r-pages">${r.pages.length} Seiten</span>` : ''}
         </div>
       </div>
-      <div class="r-amount">${eur.format(r.amount || 0)}</div>
+      ${isDoc(r) ? '<div></div>' : `<div class="r-amount">${eur.format(r.amount || 0)}</div>`}
     </li>`;
-  }).join('');
+}
+
+function renderDocs() {
+  const sel = $('docCatFilter');
+  sel.innerHTML = `<option value="all">Alle Kategorien</option><option value="__tax">§ Nur Steuer</option>` +
+    categories.map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  sel.value = [...sel.options].some((o) => o.value === docCatFilter) ? docCatFilter : 'all';
+  const q = $('docSearch').value.trim().toLowerCase();
+  let ds = receipts.filter((r) => isDoc(r) && matchesPerson(r));
+  if (docCatFilter === '__tax') ds = ds.filter((r) => r.tax);
+  else if (docCatFilter !== 'all') ds = ds.filter((r) => r.category === docCatFilter);
+  if (q) ds = ds.filter((r) => [r.vendor, r.note, catById(r.category).name, personById(r.owner).name, fmtDate(r.date), r.ocrText,
+    r.tax ? 'steuer' : '', (r.files || []).map((f) => f.name).join(' ')].join(' ').toLowerCase().includes(q));
+  ds.sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  $('docInfo').textContent = plural(ds.length, 'Dokument', 'Dokumente');
+  const ul = $('docList');
+  ul.innerHTML = ds.length ? ds.map(receiptRow).join('')
+    : `<li class="empty">${receipts.some(isDoc) ? 'Keine Treffer.' : 'Noch keine Dokumente.<br>Tippe auf <strong>📄 PDF importieren</strong> oder ziehe eine Datei ins Fenster.'}</li>`;
   ul.querySelectorAll('.receipt').forEach((li) => li.addEventListener('click', () => openEdit(receipts.find((r) => r.id === li.dataset.id))));
 }
 
@@ -340,13 +368,17 @@ function renderAll() {
   renderPersonChips();
   renderDashboard();
   renderList();
+  renderDocs();
   renderContacts();
 }
 
 function switchView(view) {
   currentView = view;
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === view));
-  ['dashboard', 'list', 'contacts'].forEach((v) => $(`view-${v}`).classList.toggle('hidden', view !== v));
+  ['dashboard', 'list', 'docs', 'contacts'].forEach((v) => {
+    $(`view-${v}`).classList.toggle('hidden', view !== v);
+    document.body.classList.toggle(`view-${v}`, view === v);
+  });
   document.querySelector('.person-chips').classList.toggle('hidden', view === 'contacts');
   // Der ＋-Knopf scannt im Kontakte-Bereich eine Visitenkarte, sonst einen Beleg
   const fab = document.querySelector('.fab');
@@ -595,18 +627,46 @@ function setOcrStatus(text, isError) {
   el.classList.toggle('is-error', Boolean(isError));
 }
 
-function openEdit(receipt, firstPage) {
+function setKind(kind) {
+  document.querySelectorAll('input[name=fKind]').forEach((i) => { i.checked = i.value === kind; });
+  $('amountField').classList.toggle('hidden', kind === 'doc');
+  if (editing) $('editTitle').textContent = kind === 'doc' ? (editing.isNew ? 'Neues Dokument' : 'Dokument') : (editing.isNew ? 'Neuer Beleg' : 'Beleg');
+}
+const currentKind = () => document.querySelector('input[name=fKind]:checked')?.value || 'receipt';
+
+function renderEditFiles() {
+  const ul = $('editFiles');
+  ul.classList.toggle('hidden', !editing.files.length);
+  ul.innerHTML = editing.files.map((f, i) => `<li>
+      <span class="file-badge">${Importer.badge(f)}</span>
+      <span class="file-name">${escapeHtml(f.name)}<small>${Importer.fmtSize(f.size || 0)}</small></span>
+      <button class="small-btn open-file" data-i="${i}">Öffnen</button>
+      <button class="rm-file" data-i="${i}" aria-label="Datei entfernen">✕</button>
+    </li>`).join('');
+  ul.querySelectorAll('.open-file').forEach((b) => b.addEventListener('click', () => {
+    const f = editing.files[+b.dataset.i];
+    if (!f.data) { toast('Datei ist auf diesem Gerät noch nicht geladen'); return; }
+    Importer.open(f).catch(() => toast('Öffnen nicht möglich'));
+  }));
+  ul.querySelectorAll('.rm-file').forEach((b) => b.addEventListener('click', () => {
+    if (!confirm('Originaldatei aus diesem Eintrag entfernen? Die Vorschaubilder bleiben.')) return;
+    editing.files.splice(+b.dataset.i, 1);
+    renderEditFiles();
+  }));
+}
+
+function openEdit(receipt, firstPage, imp) {
   const isNew = !receipt;
   editing = {
     isNew,
     id: receipt?.id,
-    pages: receipt ? receipt.pages.slice() : (firstPage ? [firstPage] : []),
+    pages: receipt ? receipt.pages.slice() : (imp ? imp.pages.slice() : (firstPage ? [firstPage] : [])),
+    files: (receipt?.files || imp?.files || []).map((f) => ({ ...f })),
     ocr: new Map(),
-    baseOcr: receipt?.ocrText || '',
+    baseOcr: receipt?.ocrText || imp?.text || '',
     touched: new Set(),
     pending: 0,
   };
-  $('editTitle').textContent = isNew ? 'Neuer Beleg' : 'Beleg';
   fillSelects(receipt);
   $('fAmount').value = amountToInput(receipt?.amount);
   $('fDate').value = receipt?.date || today();
@@ -615,7 +675,9 @@ function openEdit(receipt, firstPage) {
   $('fTax').checked = Boolean(receipt?.tax);
   $('editDelete').classList.toggle('hidden', isNew);
   $('ocrAgain').classList.toggle('hidden', isNew);
+  setKind(receipt?.kind || imp?.kind || (currentView === 'docs' ? 'doc' : 'receipt'));
   setOcrStatus('');
+  renderEditFiles();
   renderEditPages();
   $('editSheet').classList.remove('hidden');
   document.body.style.overflow = 'hidden';
@@ -626,13 +688,14 @@ function closeEdit() {
   $('editSheet').classList.add('hidden');
   document.body.style.overflow = '';
   Sync.schedule();
+  if (importQueue.length) setTimeout(nextImport, 250);
 }
 
 /* Erkannte Werte nur in Felder schreiben, die der Nutzer nicht angefasst hat */
 function applyOcrResult(ed, info) {
   if (editing !== ed) return;
   const filled = [];
-  if (info.amount && !ed.touched.has('amount') && !parseAmount($('fAmount').value)) { $('fAmount').value = amountToInput(info.amount); filled.push('Betrag'); }
+  if (info.amount && currentKind() !== 'doc' && !ed.touched.has('amount') && !parseAmount($('fAmount').value)) { $('fAmount').value = amountToInput(info.amount); filled.push('Betrag'); }
   if (info.date && !ed.touched.has('date') && (ed.isNew || !$('fDate').value)) { $('fDate').value = info.date; filled.push('Datum'); }
   if (info.vendor && !ed.touched.has('vendor') && !$('fVendor').value.trim()) { $('fVendor').value = info.vendor; filled.push('Händler'); }
   if (info.category && ed.isNew && !ed.touched.has('category') && categories.some((c) => c.id === info.category)) { $('fCategory').value = info.category; filled.push('Kategorie'); }
@@ -681,15 +744,18 @@ function currentOcrTextOf(ed) {
 
 async function saveEdit() {
   const ed = editing;
-  if (!ed.pages.length && !confirm('Beleg ohne Bild speichern?')) return;
+  const kind = currentKind();
+  if (!ed.pages.length && !ed.files.length && !confirm(`${kind === 'doc' ? 'Dokument' : 'Beleg'} ohne Bild speichern?`)) return;
   const existing = receipts.find((r) => r.id === ed.id);
+  for (const f of ed.files) if (!f.id && f.data) f.id = await Sync.pageHash(f.data);
   const r = {
     id: ed.id || uid(),
     createdAt: existing?.createdAt || Date.now(),
     updatedAt: Date.now(),
     owner: $('fOwner').value,
     category: $('fCategory').value,
-    amount: parseAmount($('fAmount').value),
+    kind: kind === 'doc' ? 'doc' : undefined,
+    amount: kind === 'doc' ? 0 : parseAmount($('fAmount').value),
     date: $('fDate').value || today(),
     vendor: $('fVendor').value.trim(),
     note: $('fNote').value.trim(),
@@ -698,6 +764,8 @@ async function saveEdit() {
     pages: ed.pages.slice(),
     pageIds: await Promise.all(ed.pages.map(Sync.pageHash)),
   };
+  if (ed.files.length) r.files = ed.files.map((f) => ({ ...f }));
+  if (!r.kind) delete r.kind;
   await put('receipts', r);
   receipts = receipts.filter((x) => x.id !== r.id).concat(r);
   ed.savedId = r.id;
@@ -705,19 +773,21 @@ async function saveEdit() {
   lsSet('lastOwner', r.owner);
   closeEdit();
   renderAll();
-  toast(existing ? 'Beleg aktualisiert' : 'Beleg gespeichert');
+  const what = kind === 'doc' ? 'Dokument' : 'Beleg';
+  toast(existing ? `${what} aktualisiert` : `${what} gespeichert`);
 }
 
 async function deleteEdit() {
-  if (!confirm('Diesen Beleg wirklich löschen? Er verschwindet auch auf den anderen iPhones.')) return;
+  const what = currentKind() === 'doc' ? 'Dokument' : 'Beleg';
+  if (!confirm(`${what === 'Beleg' ? 'Diesen Beleg' : 'Dieses Dokument'} wirklich löschen? Es verschwindet auch auf den anderen Geräten.`)) return;
   const r = receipts.find((x) => x.id === editing.id);
-  const t = { id: editing.id, deleted: true, updatedAt: Date.now(), pageIds: r?.pageIds || [] };
+  const t = { id: editing.id, deleted: true, updatedAt: Date.now(), pageIds: [...(r?.pageIds || []), ...(r?.files || []).map((f) => f.id).filter(Boolean)] };
   await put('receipts', t);
   receipts = receipts.filter((x) => x.id !== t.id);
   tombstones.push(t);
   closeEdit();
   renderAll();
-  toast('Beleg gelöscht');
+  toast(`${what} gelöscht`);
 }
 
 async function handlePhoto(input, asNew) {
@@ -733,6 +803,73 @@ async function handlePhoto(input, asNew) {
   } catch (e) {
     toast(e.message);
   }
+}
+
+/* ---------- Dateien importieren (Knopf + Drag & Drop) ---------- */
+
+function queueImport(fileList) {
+  const files = [...fileList].filter((f) => f && f.size !== undefined);
+  if (!files.length) return;
+  if (currentView === 'contacts') switchView(files.length && files.every((f) => Importer.typeOf(f) === 'office') ? 'docs' : 'list');
+  importQueue.push(...files);
+  if (!editing && !importQueue.busy) nextImport();
+  else if (importQueue.length) toast(`${plural(importQueue.length, 'Datei wartet', 'Dateien warten')} – nach dem Sichern geht es weiter`);
+}
+
+async function nextImport() {
+  if (editing || importQueue.busy || !importQueue.length) return;
+  const file = importQueue.shift();
+  importQueue.busy = true;
+  toast(`„${file.name}“ wird gelesen …`);
+  try {
+    const imp = await Importer.read(file);
+    // Office-Dateien sind meist Dokumente; im Dokumente-Tab immer Dokument
+    imp.kind = currentView === 'docs' || imp.type === 'office' ? 'doc' : 'receipt';
+    importQueue.busy = false;
+    openEdit(null, null, imp);
+    const ed = editing;
+    if (importQueue.length) toast(`Noch ${plural(importQueue.length, 'Datei', 'Dateien')} in der Warteschlange`);
+    if (imp.text) {
+      const filled = applyOcrResult(ed, OCR.analyze(imp.text)) || [];
+      $('ocrText').textContent = currentOcrText() || '–';
+      setOcrStatus(filled.length ? `Aus dem PDF gelesen: ${filled.join(', ')} – bitte kurz prüfen.` : 'Text aus dem PDF gelesen (für die Suche gespeichert).');
+    } else if (imp.needsOcr && imp.pages[0]) {
+      runOcr(ed, imp.pages[0], imp.raw);
+    } else if (imp.type === 'office') {
+      setOcrStatus('Datei angehängt – Titel und Kategorie bitte selbst eintragen.');
+    }
+    if (!$('fVendor').value.trim()) $('fVendor').value = imp.title;
+  } catch (e) {
+    importQueue.busy = false;
+    toast(e.message || 'Datei konnte nicht gelesen werden');
+    if (importQueue.length) setTimeout(nextImport, 400);
+  }
+}
+
+function setupDragDrop() {
+  let depth = 0;
+  const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+  const blocked = () => !$('cropper').classList.contains('hidden') || !$('cardSheet').classList.contains('hidden');
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e) || blocked()) return;
+    e.preventDefault();
+    depth++;
+    $('dropOverlay').classList.remove('hidden');
+  });
+  document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) $('dropOverlay').classList.add('hidden');
+  });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    $('dropOverlay').classList.add('hidden');
+    if (blocked()) return;
+    queueImport(e.dataTransfer.files);
+  });
 }
 
 /* ---------- Bildansicht ---------- */
@@ -827,11 +964,12 @@ function download(name, content, type) {
 }
 
 function exportCsv(onlyTax) {
-  const rows = [['Datum', 'Person/Firma', 'Kategorie', 'Händler/Titel', 'Betrag', 'Steuer', 'Notiz', 'Seiten']];
+  const rows = [['Datum', 'Art', 'Person/Firma', 'Kategorie', 'Händler/Titel', 'Betrag', 'Steuer', 'Notiz', 'Seiten', 'Datei']];
   const list = receipts.filter((r) => !onlyTax || r.tax);
   if (onlyTax && !list.length) { toast('Noch keine Belege für die Steuer vorgemerkt'); return; }
   list.sort((a, b) => (a.date || '').localeCompare(b.date || '')).forEach((r) => {
-    rows.push([fmtDate(r.date), personById(r.owner).name, catById(r.category).name, r.vendor, amountToInput(r.amount) || '0,00', r.tax ? 'ja' : '', r.note, r.pages.length]);
+    rows.push([fmtDate(r.date), isDoc(r) ? 'Dokument' : 'Beleg', personById(r.owner).name, catById(r.category).name, r.vendor,
+      isDoc(r) ? '' : amountToInput(r.amount) || '0,00', r.tax ? 'ja' : '', r.note, r.pages.length, (r.files || []).map((f) => f.name).join(', ')]);
   });
   const csv = '﻿' + rows.map((row) => row.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\r\n');
   download(`${onlyTax ? 'steuer-belege' : 'belege'}-${today()}.csv`, csv, 'text/csv;charset=utf-8');
@@ -881,6 +1019,11 @@ async function init() {
   $('periodSelect').addEventListener('change', renderDashboard);
   $('searchInput').addEventListener('input', renderList);
   $('contactSearch').addEventListener('input', renderContacts);
+  $('docSearch').addEventListener('input', renderDocs);
+  $('docCatFilter').addEventListener('change', (e) => { docCatFilter = e.target.value; renderDocs(); });
+  $('importInput').addEventListener('change', (e) => { queueImport(e.target.files); e.target.value = ''; });
+  document.querySelectorAll('input[name=fKind]').forEach((i) => i.addEventListener('change', () => setKind(currentKind())));
+  setupDragDrop();
   $('cardInput').addEventListener('change', (e) => handleCardPhoto(e.target, true));
   $('cardBackInput').addEventListener('change', (e) => handleCardPhoto(e.target, false));
   CARD_FIELDS.forEach(([k, id]) => $(id).addEventListener('input', () => cardEditing && cardEditing.touched.add(k)));
@@ -932,7 +1075,7 @@ async function init() {
   $('exportBackup').addEventListener('click', exportBackup);
   $('importBackup').addEventListener('change', (e) => importBackup(e.target));
 
-  renderAll();
+  switchView('dashboard');
   await Sync.init();
 }
 
