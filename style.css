@@ -269,7 +269,7 @@ input[type=password] {
 .crop-actions { display: flex; gap: 8px; justify-content: center; padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); }
 .crop-actions .primary-btn { flex: 1; max-width: 200px; }
 
-body:has(.sheet:not(.hidden)) :is(.fab, .import-btn), body:has(.cropper:not(.hidden)) :is(.fab, .import-btn), body:has(.viewer:not(.hidden)) :is(.fab, .import-btn) { display: none; }
+body:has(.sheet:not(.hidden)) :is(.fab, .import-btn, .manual-btn), body:has(.cropper:not(.hidden)) :is(.fab, .import-btn, .manual-btn), body:has(.viewer:not(.hidden)) :is(.fab, .import-btn, .manual-btn) { display: none; }
 
 /* Personen kompakt: 2 Kacheln pro Zeile */
 #peopleCards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -318,7 +318,15 @@ body:has(.sheet:not(.hidden)) :is(.fab, .import-btn), body:has(.cropper:not(.hid
   box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
 }
 .import-btn:active { transform: scale(.97); }
-body.view-contacts .import-btn { display: none; }
+body.view-contacts :is(.import-btn, .manual-btn) { display: none; }
+.manual-btn {
+  position: fixed; right: 98px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 10;
+  background: var(--card-2); border: 1px solid var(--accent); color: var(--accent); border-radius: 20px;
+  padding: 10px 14px; font: inherit; font-weight: 600; font-size: .9rem; cursor: pointer; user-select: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+}
+.manual-btn:active { transform: scale(.97); }
+body { padding-bottom: calc(140px + env(safe-area-inset-bottom)); }
 .drop-overlay {
   position: fixed; inset: 0; z-index: 50; background: rgba(12, 11, 9, .82); display: flex; align-items: center; justify-content: center;
   pointer-events: none;

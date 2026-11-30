@@ -327,7 +327,7 @@ function receiptRow(r) {
   const c = catById(r.category);
   const p = personById(r.owner);
   const f = (r.files || [])[0];
-  const thumb = r.pages[0] ? `<img class="thumb" src="${r.pages[0]}" alt="">` : `<div class="thumb file-thumb">${f ? Importer.badge(f) : ''}</div>`;
+  const thumb = r.pages[0] ? `<img class="thumb" src="${r.pages[0]}" alt="">` : `<div class="thumb file-thumb">${f ? Importer.badge(f) : '✍️'}</div>`;
   return `<li class="receipt" data-id="${r.id}">
       ${thumb}
       <div class="r-main">
@@ -596,7 +596,7 @@ function renderEditPages() {
     <div class="page"><img src="${src}" data-i="${i}" alt="Seite ${i + 1}">
       <button class="rm" data-i="${i}" aria-label="Seite entfernen">✕</button>
       <button class="recrop" data-i="${i}" aria-label="Neu zuschneiden">✂︎</button></div>`).join('') ||
-    `<div class="empty">Kein Bild – tippe auf „+ Seite“.</div>`;
+    `<div class="empty">${editing.manual ? 'Ohne Bild – bei Bedarf „+ Seite“.' : 'Kein Bild – tippe auf „+ Seite“.'}</div>`;
   $('editPages').querySelectorAll('img').forEach((img) => img.addEventListener('click', () => openViewer(editing.pages, +img.dataset.i)));
   $('editPages').querySelectorAll('.rm').forEach((b) => b.addEventListener('click', () => {
     editing.pages.splice(+b.dataset.i, 1);
@@ -666,6 +666,7 @@ function openEdit(receipt, firstPage, imp) {
     baseOcr: receipt?.ocrText || imp?.text || '',
     touched: new Set(),
     pending: 0,
+    manual: Boolean(imp?.manual),
   };
   fillSelects(receipt);
   $('fAmount').value = amountToInput(receipt?.amount);
@@ -745,7 +746,7 @@ function currentOcrTextOf(ed) {
 async function saveEdit() {
   const ed = editing;
   const kind = currentKind();
-  if (!ed.pages.length && !ed.files.length && !confirm(`${kind === 'doc' ? 'Dokument' : 'Beleg'} ohne Bild speichern?`)) return;
+  if (!ed.manual && !ed.pages.length && !ed.files.length && !confirm(`${kind === 'doc' ? 'Dokument' : 'Beleg'} ohne Bild speichern?`)) return;
   const existing = receipts.find((r) => r.id === ed.id);
   for (const f of ed.files) if (!f.id && f.data) f.id = await Sync.pageHash(f.data);
   const r = {
@@ -1021,6 +1022,10 @@ async function init() {
   $('contactSearch').addEventListener('input', renderContacts);
   $('docSearch').addEventListener('input', renderDocs);
   $('docCatFilter').addEventListener('change', (e) => { docCatFilter = e.target.value; renderDocs(); });
+  $('manualBtn').addEventListener('click', () => {
+    openEdit(null, null, { manual: true, pages: [], files: [], text: '' });
+    setTimeout(() => $(currentKind() === 'doc' ? 'fVendor' : 'fAmount').focus(), 50);
+  });
   $('importInput').addEventListener('change', (e) => { queueImport(e.target.files); e.target.value = ''; });
   document.querySelectorAll('input[name=fKind]').forEach((i) => i.addEventListener('change', () => setKind(currentKind())));
   setupDragDrop();
