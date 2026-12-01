@@ -678,6 +678,9 @@ function openEdit(receipt, firstPage, imp) {
   $('ocrAgain').classList.toggle('hidden', isNew);
   setKind(receipt?.kind || imp?.kind || (currentView === 'docs' ? 'doc' : 'receipt'));
   setOcrStatus('');
+  $('voiceBox').classList.toggle('hidden', !editing.manual);
+  $('voiceText').value = '';
+  setVoiceHint(VOICE_EXAMPLE);
   renderEditFiles();
   renderEditPages();
   $('editSheet').classList.remove('hidden');
@@ -685,11 +688,77 @@ function openEdit(receipt, firstPage, imp) {
 }
 
 function closeEdit() {
+  stopVoice();
   editing = null;
   $('editSheet').classList.add('hidden');
   document.body.style.overflow = '';
   Sync.schedule();
   if (importQueue.length) setTimeout(nextImport, 250);
+}
+
+/* ---------- Sprachbefehl ---------- */
+const VOICE_EXAMPLE = 'z. B. „65 Euro bei Aral gestern für Jens, Steuer“';
+let voiceRec = null;
+
+function setVoiceHint(text, isError) {
+  $('voiceHint').textContent = text;
+  $('voiceHint').classList.toggle('is-error', Boolean(isError));
+}
+function setVoiceListening(on) {
+  $('voiceBtn').classList.toggle('listening', on);
+  $('voiceBtn').textContent = on ? '⏹ Fertig' : '🎤 Sprechen';
+}
+function stopVoice() {
+  if (voiceRec) { try { voiceRec.abort(); } catch (e) { /* schon beendet */ } }
+  voiceRec = null;
+  setVoiceListening(false);
+}
+function voiceFallback(msg) {
+  setVoiceHint(msg || 'Tippe ins Feld und dann auf das 🎤 der Tastatur.', Boolean(msg));
+  $('voiceText').focus();
+}
+function startVoice() {
+  if (voiceRec) { try { voiceRec.stop(); } catch (e) { stopVoice(); } return; }
+  if (!Voice.supported) { voiceFallback(); return; }
+  const ed = editing;
+  try {
+    voiceRec = Voice.listen({
+      onInterim: (t) => { if (editing === ed) $('voiceText').value = t; },
+      onError: (err) => {
+        if (editing !== ed) return;
+        if (err === 'no-speech') setVoiceHint('Nichts gehört – tippe nochmal auf „Sprechen“.', true);
+        else if (/not-allowed|service-not-allowed|audio-capture/.test(err)) voiceFallback('Mikrofon hier nicht erlaubt – tippe ins Feld und nutze das 🎤 der Tastatur.');
+        else voiceFallback(`Spracherkennung nicht verfügbar (${err}) – nutze das 🎤 der Tastatur.`);
+      },
+      onEnd: (text, failed) => {
+        voiceRec = null;
+        setVoiceListening(false);
+        if (editing !== ed) return;
+        if (text) applyVoice(text);
+        else if (!failed) setVoiceHint('Nichts gehört – tippe nochmal auf „Sprechen“.', true);
+      },
+    });
+    setVoiceListening(true);
+    setVoiceHint('Ich höre zu … sag Betrag, Händler, Datum, Person.');
+  } catch (e) {
+    voiceRec = null;
+    voiceFallback();
+  }
+}
+function applyVoice(text) {
+  if (!editing || !text.trim()) return;
+  $('voiceText').value = text;
+  const v = Voice.parse(text, { people, categories, brands: OCR.brands(), guessCategory: OCR.guessCategory });
+  const filled = [];
+  const set = (id, val, label, key) => { $(id).value = val; filled.push(label); if (key) editing.touched.add(key); };
+  if (v.amount && currentKind() !== 'doc') set('fAmount', amountToInput(v.amount), 'Betrag', 'amount');
+  if (v.date) set('fDate', v.date, 'Datum', 'date');
+  if (v.vendor) set('fVendor', v.vendor, currentKind() === 'doc' ? 'Titel' : 'Händler', 'vendor');
+  if (v.owner && [...$('fOwner').options].some((o) => o.value === v.owner)) set('fOwner', v.owner, 'Person');
+  if (v.category && [...$('fCategory').options].some((o) => o.value === v.category)) set('fCategory', v.category, 'Kategorie');
+  if (v.tax) { $('fTax').checked = true; filled.push('Steuer'); }
+  if (v.note) set('fNote', v.note, 'Notiz');
+  setVoiceHint(filled.length ? `Übernommen: ${filled.join(', ')} – bitte kurz prüfen.` : 'Nichts erkannt – nochmal sprechen oder von Hand eintragen.', !filled.length);
 }
 
 /* Erkannte Werte nur in Felder schreiben, die der Nutzer nicht angefasst hat */
@@ -1022,6 +1091,13 @@ async function init() {
   $('contactSearch').addEventListener('input', renderContacts);
   $('docSearch').addEventListener('input', renderDocs);
   $('docCatFilter').addEventListener('change', (e) => { docCatFilter = e.target.value; renderDocs(); });
+  $('voiceBtn').addEventListener('click', startVoice);
+  $('voiceApply').addEventListener('click', () => applyVoice($('voiceText').value));
+  $('voiceText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyVoice($('voiceText').value); $('voiceText').blur(); } });
+  $('voiceQuick').addEventListener('click', () => {
+    openEdit(null, null, { manual: true, pages: [], files: [], text: '' });
+    startVoice();
+  });
   $('manualBtn').addEventListener('click', () => {
     openEdit(null, null, { manual: true, pages: [], files: [], text: '' });
     setTimeout(() => $(currentKind() === 'doc' ? 'fVendor' : 'fAmount').focus(), 50);

@@ -167,5 +167,5 @@ const OCR = (() => {
     };
   }
 
-  return { recognize, analyze, warmUp: () => getWorker().catch(() => {}) };
+  return { recognize, analyze, guessCategory, brands: () => BRANDS.map((b) => b[0]), warmUp: () => getWorker().catch(() => {}) };
 })();

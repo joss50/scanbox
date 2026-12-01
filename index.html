@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=20261130">
+<link rel="stylesheet" href="style.css?v=20261201">
 </head>
 <body>
 <div class="app">
@@ -84,7 +84,10 @@
 </div>
 
 <!-- Scan button + Import -->
-<button class="manual-btn" id="manualBtn" type="button">✍️ Manuell</button>
+<div class="quick-row">
+  <button class="manual-btn voice-quick" id="voiceQuick" type="button" aria-label="Beleg per Sprache erfassen">🎤</button>
+  <button class="manual-btn" id="manualBtn" type="button">✍️ Manuell</button>
+</div>
 <label class="import-btn" for="importInput">📄 PDF importieren</label>
 <input type="file" id="importInput" multiple hidden
   accept="application/pdf,.pdf,image/*,.heic,.heif,.doc,.docx,.xls,.xlsx,.odt,.ods,.csv,.rtf,.txt,.pages,.numbers">
@@ -120,6 +123,16 @@
     <div class="kind-switch" role="radiogroup">
       <label><input type="radio" name="fKind" value="receipt" checked><span>Beleg</span></label>
       <label><input type="radio" name="fKind" value="doc"><span>Dokument (ohne Betrag)</span></label>
+    </div>
+    <div class="voice-box hidden" id="voiceBox">
+      <div class="voice-row">
+        <button class="voice-btn" id="voiceBtn" type="button">🎤 Sprechen</button>
+        <span class="voice-hint" id="voiceHint"></span>
+      </div>
+      <div class="voice-row">
+        <input type="text" id="voiceText" placeholder="… oder hier diktieren / tippen" enterkeyhint="done" autocomplete="off">
+        <button class="small-btn" id="voiceApply" type="button">Übernehmen</button>
+      </div>
     </div>
     <ul class="file-list hidden" id="editFiles"></ul>
     <div class="pages" id="editPages"></div>
@@ -275,11 +288,12 @@
 
 <div class="toast hidden" id="toast"></div>
 
-<script src="crop.js?v=20261130"></script>
-<script src="ocr.js?v=20261130"></script>
-<script src="card.js?v=20261130"></script>
-<script src="importer.js?v=20261130"></script>
-<script src="sync.js?v=20261130"></script>
-<script src="app.js?v=20261130"></script>
+<script src="crop.js?v=20261201"></script>
+<script src="ocr.js?v=20261201"></script>
+<script src="card.js?v=20261201"></script>
+<script src="importer.js?v=20261201"></script>
+<script src="voice.js?v=20261201"></script>
+<script src="sync.js?v=20261201"></script>
+<script src="app.js?v=20261201"></script>
 </body>
 </html>
